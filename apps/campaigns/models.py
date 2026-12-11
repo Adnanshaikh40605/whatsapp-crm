@@ -184,6 +184,90 @@ class CampaignRecipient(TenantModel):
         indexes = [models.Index(fields=["organization", "campaign", "status"])]
 
 
+class BulkSendBatch(TenantModel):
+    class Status(models.TextChoices):
+        DRAFT = "draft", "Draft"
+        RUNNING = "running", "Running"
+        PAUSED = "paused", "Paused"
+        STOPPED = "stopped", "Stopped"
+        COMPLETED = "completed", "Completed"
+
+    name = models.CharField(max_length=255)
+    template = models.ForeignKey(
+        WhatsAppTemplate,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="bulk_batches",
+    )
+    template_name = models.CharField(max_length=255, blank=True)
+    language = models.CharField(max_length=10, default="en_US")
+    media_url = models.CharField(max_length=1000, blank=True)
+    media_filename = models.CharField(max_length=255, blank=True)
+    source_tag = models.CharField(max_length=100, blank=True)
+    body_params = models.JSONField(default=list, blank=True)
+    send_config = models.JSONField(default=dict, blank=True)
+    delay_ms = models.PositiveIntegerField(default=400)
+    total_input = models.PositiveIntegerField(default=0)
+    valid_count = models.PositiveIntegerField(default=0)
+    duplicate_removed = models.PositiveIntegerField(default=0)
+    invalid_removed = models.PositiveIntegerField(default=0)
+    sent_count = models.PositiveIntegerField(default=0)
+    failed_count = models.PositiveIntegerField(default=0)
+    skipped_count = models.PositiveIntegerField(default=0)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.DRAFT)
+    is_test = models.BooleanField(default=False)
+    campaign = models.ForeignKey(
+        Campaign,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="bulk_batches",
+    )
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="bulk_send_batches",
+    )
+    last_error = models.TextField(blank=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["organization", "-created_at"]),
+            models.Index(fields=["organization", "status"]),
+        ]
+
+    def __str__(self):
+        return self.name
+
+
+class BulkSendRecipient(TenantModel):
+    class Status(models.TextChoices):
+        QUEUED = "queued", "Queued"
+        ACCEPTED = "accepted", "Accepted"
+        SENT = "sent", "Sent"
+        DELIVERED = "delivered", "Delivered"
+        READ = "read", "Read"
+        FAILED = "failed", "Failed"
+        SKIPPED = "skipped", "Skipped"
+
+    batch = models.ForeignKey(BulkSendBatch, on_delete=models.CASCADE, related_name="recipients")
+    phone = models.CharField(max_length=20, db_index=True)
+    status = models.CharField(max_length=20, choices=Status.choices, default=Status.QUEUED)
+    whatsapp_message_id = models.CharField(max_length=255, blank=True, db_index=True)
+    error_code = models.CharField(max_length=50, blank=True)
+    error_message = models.TextField(blank=True)
+
+    class Meta:
+        unique_together = [("batch", "phone")]
+        indexes = [
+            models.Index(fields=["organization", "batch", "status"]),
+            models.Index(fields=["whatsapp_message_id"]),
+        ]
+
+
 class CampaignClickEvent(TenantModel):
     campaign = models.ForeignKey(Campaign, on_delete=models.CASCADE, related_name="click_events")
     recipient = models.ForeignKey(CampaignRecipient, on_delete=models.CASCADE, related_name="click_events")

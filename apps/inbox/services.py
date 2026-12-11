@@ -467,6 +467,9 @@ class WebhookProcessor:
             message.id,
         )
 
+        from apps.campaigns.bulk_sender import apply_bulk_status
+        apply_bulk_status(wa_id, msg_status, status.get("errors"))
+
         from apps.campaigns.models import CampaignRecipient
         now = timezone.now()
         recipient = CampaignRecipient.objects.filter(whatsapp_message_id=wa_id).first()
