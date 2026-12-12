@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import threading
 import time
 from urllib.parse import urlparse
@@ -77,7 +78,7 @@ def build_bulk_components(template, batch, wa) -> list[dict]:
         media_ref: dict = {}
         if asset and asset.file:
             media_id = asset.meta_media_id
-            if not media_id and wa and asset.file.path:
+            if not media_id and wa and asset.file.path and os.path.isfile(asset.file.path):
                 mime = asset.mime_type or {
                     "image": "image/jpeg",
                     "video": "video/mp4",
