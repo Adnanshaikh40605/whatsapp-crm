@@ -56,6 +56,18 @@ def asset_public_url(asset) -> str:
     return f"{base.rstrip('/')}{url if url.startswith('/') else '/' + url}"
 
 
+def _asset_usable(asset) -> bool:
+    """True when the asset has a cached Meta media id or its file still exists on disk."""
+    if not asset:
+        return False
+    if asset.meta_media_id:
+        return True
+    try:
+        return bool(asset.file) and os.path.isfile(asset.file.path)
+    except (ValueError, NotImplementedError):
+        return False
+
+
 def build_bulk_components(template, batch, wa) -> list[dict]:
     from apps.campaigns.meta import body_placeholder_count, resolve_template_body_params
     from apps.campaigns.models import MediaAsset
@@ -73,6 +85,9 @@ def build_bulk_components(template, batch, wa) -> list[dict]:
         asset = MediaAsset.all_objects.filter(id=asset_id, organization_id=batch.organization_id).first()
     elif template.media_asset_id and fmt in {"IMAGE", "VIDEO", "DOCUMENT"} and not media_url:
         asset = template.media_asset
+
+    if asset and media_url and not _asset_usable(asset):
+        asset = None  # library file is gone; use the pasted public link instead
 
     if media_type:
         media_ref: dict = {}
@@ -177,6 +192,19 @@ def validate_send_ready(template, media_url: str, media_asset_id: str, body_para
             return "This template needs header media before it can be sent."
         if media_url and not is_public_https_url(media_url):
             return "Media URL must be a public HTTPS link that WhatsApp can fetch."
+        if not (media_url or "").strip():
+            from apps.campaigns.models import MediaAsset
+
+            asset = (
+                MediaAsset.all_objects.filter(id=media_asset_id).first()
+                if media_asset_id
+                else template.media_asset
+            )
+            if asset is not None and not _asset_usable(asset):
+                return (
+                    "The selected image file is no longer on the server. "
+                    "Upload the image again or paste a public image link."
+                )
     needed = body_placeholder_count(template.body)
     values = [str(v).strip() for v in (body_params or [])]
     if needed and (len(values) < needed or any(not v for v in values[:needed])):
