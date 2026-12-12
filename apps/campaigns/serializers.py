@@ -25,6 +25,13 @@ class MediaAssetSerializer(serializers.ModelSerializer):
         if not obj.file:
             return ""
         url = obj.file.url
+        if url.startswith("http"):
+            return url
+        from django.conf import settings
+
+        base = (getattr(settings, "PUBLIC_BASE_URL", "") or "").rstrip("/")
+        if base and not settings.DEBUG:
+            return f"{base}{url if url.startswith('/') else '/' + url}"
         return request.build_absolute_uri(url) if request else url
 
 
