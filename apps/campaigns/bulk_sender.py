@@ -248,13 +248,91 @@ def _ensure_contact(organization, phone10: str, source_tag: str):
     if existing:
         return existing
     tags = [source_tag] if source_tag else []
+    # Same phone format as inbound WhatsApp webhooks (91XXXXXXXXXX) so customer
+    # replies land in this contact's Live Chat conversation.
     return Contact.all_objects.create(
         organization=organization,
-        phone=f"+91{phone10}",
-        first_name="Bulk",
+        phone=f"91{phone10}",
         source=Contact.Source.CAMPAIGN,
         tags=tags,
     )
+
+
+def _render_template_text(template, body_params) -> str:
+    import re
+
+    text = str(getattr(template, "body", "") or "")
+    values = [str(v) for v in (body_params or [])]
+
+    def repl(match):
+        index = int(match.group(1)) - 1
+        return values[index] if 0 <= index < len(values) else match.group(0)
+
+    return re.sub(r"\{\{\s*(\d+)\s*\}\}", repl, text)
+
+
+def _log_inbox_message(batch, phone10: str, wa_id: str) -> None:
+    """Show the bulk-sent template in Live Chat so customer replies appear in the same thread."""
+    from apps.inbox.message_status import apply_message_status_update, drain_pending_statuses
+    from apps.inbox.models import Conversation, Message
+    from apps.inbox.realtime import broadcast_outbound_queued
+
+    organization = batch.organization
+    from apps.crm.models import Contact
+
+    # Inbound webhooks match contacts by the exact 91XXXXXXXXXX phone, so use the same key.
+    contact = Contact.all_objects.filter(organization=organization, phone=f"91{phone10}").first()
+    if not contact:
+        tags = [batch.source_tag] if batch.source_tag else []
+        contact = Contact.all_objects.create(
+            organization=organization,
+            phone=f"91{phone10}",
+            source=Contact.Source.CAMPAIGN,
+            tags=tags,
+        )
+    conversation, _ = Conversation.all_objects.get_or_create(
+        organization=organization,
+        contact=contact,
+        defaults={"status": Conversation.Status.OPEN},
+    )
+    content = _render_template_text(batch.template, batch.body_params) or f"Template: {batch.template_name}"
+    media_url = (batch.media_url or "").strip()
+    now = timezone.now()
+    message = Message.all_objects.create(
+        organization=organization,
+        conversation=conversation,
+        channel=Message.Channel.WHATSAPP,
+        direction=Message.Direction.OUTBOUND,
+        message_type=Message.MessageType.TEMPLATE,
+        content=content,
+        media_url=media_url if media_url.startswith("http") else "",
+        template_name=batch.template_name,
+        whatsapp_message_id=wa_id,
+        status=Message.Status.SENT,
+        sent_at=now,
+        sender=batch.created_by,
+        metadata={
+            "template_language": batch.language,
+            "bulk_batch_id": str(batch.id),
+            "bulk_sender": True,
+        },
+    )
+    conversation.last_message_at = now
+    conversation.last_message_preview = content[:255]
+    conversation.last_outbound_status = Message.Status.SENT
+    conversation.metadata = {
+        **(conversation.metadata or {}),
+        "last_message_direction": Message.Direction.OUTBOUND,
+    }
+    conversation.save(update_fields=[
+        "last_message_at", "last_message_preview", "last_outbound_status", "metadata", "updated_at",
+    ])
+    # Apply delivery receipts that arrived before this message row existed.
+    drain_pending_statuses(message, broadcast=False)
+    try:
+        broadcast_outbound_queued(str(organization.id), message, conversation)
+    except Exception:
+        logger.warning("Bulk inbox broadcast failed", exc_info=True)
 
 
 def _error_parts(result: dict) -> tuple[str, str]:
@@ -413,6 +491,10 @@ def process_batch(batch_id: str):
                 if contact:
                     contact.last_contacted_at = timezone.now()
                     contact.save(update_fields=["last_contacted_at", "updated_at"])
+                try:
+                    _log_inbox_message(batch, phone10, wa_id)
+                except Exception:
+                    logger.exception("Bulk sender could not log message to Live Chat")
 
             _refresh_counts(batch)
             delay = max(0, min(int(batch.delay_ms or 400), 10000)) / 1000
