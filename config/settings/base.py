@@ -148,11 +148,14 @@ SIMPLE_JWT = {
 
 from corsheaders.defaults import default_headers
 
-from config.cors import merge_cors_origins
+from config.cors import merge_cors_origins, merge_cors_origin_regexes
 
 # Railway / .env: comma-separated list, e.g.
 # CORS_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:5173,https://pestcontrol-crm-frontend.vercel.app
 CORS_ALLOWED_ORIGINS = merge_cors_origins(env.list("CORS_ALLOWED_ORIGINS", default=[]))
+CORS_ALLOWED_ORIGIN_REGEXES = merge_cors_origin_regexes(
+    env.list("CORS_ALLOWED_ORIGIN_REGEXES", default=[])
+)
 CORS_ALLOW_CREDENTIALS = True
 CORS_ALLOW_HEADERS = list(default_headers) + [
     "authorization",

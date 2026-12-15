@@ -1,5 +1,5 @@
 from .base import *  # noqa: F403
-from config.cors import merge_cors_origins
+from config.cors import merge_cors_origins, merge_cors_origin_regexes
 
 DEBUG = False
 
@@ -26,6 +26,9 @@ SECURE_HSTS_PRELOAD = True
 
 # Production CORS — env var from Railway merged with embed CRM defaults (see config/cors.py)
 CORS_ALLOWED_ORIGINS = merge_cors_origins(env.list("CORS_ALLOWED_ORIGINS", default=[]))  # noqa: F405
+CORS_ALLOWED_ORIGIN_REGEXES = merge_cors_origin_regexes(  # noqa: F405
+    env.list("CORS_ALLOWED_ORIGIN_REGEXES", default=[])
+)
 
 WHATSAPP_WEBHOOK_URL = env(  # noqa: F405
     "WHATSAPP_WEBHOOK_URL",
